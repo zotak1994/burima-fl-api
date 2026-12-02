@@ -7,14 +7,12 @@ const {
 const { CalmError } = require( '../../../system/core/CalmError' );
 const { assertProductsNotInUse } = require( '../../utils' );
 
-// Products carry the shared named sorts, except that their "display" order
-// is the catalogue order: category position first, then the product's own
-// position within it.
+// Products carry the shared named sorts. Their "display" order is one
+// shop-wide sequence of their own, independent of the category order.
+const DISPLAY_ORDER = { 'displayNumber': 1, 'createdAt': 1, '_id': 1 };
 const PRODUCT_NAMED_SORTS = {
     ...NAMED_SORTS,
-    'display': {
-        'categoryDoc.displayNumber': 1, 'displayNumber': 1, 'createdAt': 1
-    }
+    'display': DISPLAY_ORDER
 };
 
 // Keep these in step with the enums on the product model.
@@ -141,8 +139,8 @@ class ProductService extends CalmService {
             } );
             return sort;
         }
-        // Default: category position first, then the product's own position.
-        return { 'categoryDoc.displayNumber': 1, 'displayNumber': 1, 'createdAt': 1 };
+        // Default: the product's own shop-wide display position.
+        return DISPLAY_ORDER;
     }
 
     /**
@@ -234,15 +232,15 @@ class ProductService extends CalmService {
 
     /**
      * Auto-assign the next displayNumber when one isn't provided. Numbering is
-     * scoped per category, so each category keeps its own 1..n sequence
-     * (e.g. Whisky 1-20, Beer 1-15).
+     * one sequence per shop, so a new product lands at the end of the shop's
+     * display order.
      */
     async insert( data ) {
         const payload = { ...data };
         const code = normaliseCode( payload.code );
-       
+
         if ( payload.displayNumber === undefined || payload.displayNumber === null ) {
-            const filter = payload.category ? { 'category': payload.category } : {};
+            const filter = payload.shop ? { 'shop': payload.shop } : {};
             const last = await this.model
                 .findOne( filter )
                 .sort( { 'displayNumber': -1 } )
@@ -271,18 +269,66 @@ class ProductService extends CalmService {
 
     /**
      * Persist a new product ordering in one bulk write.
+     *
+     * The display order is one sequence per shop. `items` is the arranged list
+     * in its new order — the whole shop, or just one category. The products
+     * not in it keep their places; the arranged ones are dealt back, in the
+     * new order, into the places they already held between them. The shop is
+     * then renumbered 1..n, so the numbers never collide or drift.
+     *
+     * Without a shop (an old client), the numbers sent are written as given.
      * @param { Array<{ id: string, displayNumber: number }> } items
+     * @param { string } [shop]
      */
-    async reorder( items ) {
+    async reorder( items, shop ) {
         if ( !Array.isArray( items ) || !items.length ) {
             return { 'data': { 'updated': 0 } };
         }
-        const operations = items
-            .filter( ( it ) => it && it.id )
-            .map( ( it ) => ( {
+        const arranged = items.filter( ( it ) => it && it.id );
+        if ( !arranged.length ) {
+            return { 'data': { 'updated': 0 } };
+        }
+
+        if ( !shop || !mongoose.Types.ObjectId.isValid( shop ) ) {
+            const result = await this.model.bulkWrite( arranged.map( ( it ) => ( {
                 'updateOne': {
                     'filter': { '_id': it.id },
                     'update': { '$set': { 'displayNumber': Number( it.displayNumber ) } }
+                }
+            } ) ) );
+            return { 'data': { 'updated': result.modifiedCount } };
+        }
+
+        // The arranged list in its new order (by the numbers the client sent).
+        const newOrder = [ ...arranged ]
+            .sort( ( a, b ) => Number( a.displayNumber ) - Number( b.displayNumber ) )
+            .map( ( it ) => String( it.id ) );
+
+        const current = await this.model
+            .find( { 'shop': new mongoose.Types.ObjectId( shop ) } )
+            .sort( DISPLAY_ORDER )
+            .select( '_id displayNumber' )
+            .lean();
+
+        // Only ids that really are this shop's products take part, so a stray
+        // id can never displace one of them.
+        const inShop = new Set( current.map( ( p ) => String( p._id ) ) );
+        const placed = newOrder.filter( ( id ) => inShop.has( id ) );
+        const moving = new Set( placed );
+
+        let next = 0;
+        const finalOrder = current.map( ( p ) => (
+            moving.has( String( p._id ) ) ? placed[ next++ ] : String( p._id )
+        ) );
+        const before = new Map( current.map( ( p ) => [ String( p._id ), p.displayNumber ] ) );
+
+        const operations = finalOrder
+            .map( ( id, i ) => ( { id, 'displayNumber': i + 1 } ) )
+            .filter( ( it ) => before.get( it.id ) !== it.displayNumber )
+            .map( ( it ) => ( {
+                'updateOne': {
+                    'filter': { '_id': it.id },
+                    'update': { '$set': { 'displayNumber': it.displayNumber } }
                 }
             } ) );
 

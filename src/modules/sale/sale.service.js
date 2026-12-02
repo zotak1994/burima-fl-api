@@ -152,20 +152,17 @@ class SaleService extends CalmService {
                     'amount': { '$sum': '$items.amount' }
                 }
             },
-            // Biggest sellers by value first — what a sales report is read for.
-            { '$sort': { 'amount': -1, 'name': 1 } }
+            { '$sort': { 'name': 1 } }
         ] );
 
-        // The product name may not have been snapshotted on an old line, so
-        // fill any gap from the catalogue rather than show a blank.
-        const missing = grouped
-            .filter( ( r ) => !r.name && r._id )
-            .map( ( r ) => r._id );
+        // The catalogue gives each row its current MRP and code, and fills a
+        // name that was not snapshotted on an old line.
+        const ids = grouped.map( ( r ) => r._id ).filter( Boolean );
         let byId = new Map();
-        if ( missing.length ) {
+        if ( ids.length ) {
             const found = await mongoose.model( 'product' )
-                .find( { '_id': { '$in': missing } } )
-                .select( 'name code' ).lean();
+                .find( { '_id': { '$in': ids } } )
+                .select( 'name code mrp' ).lean();
             byId = new Map( found.map( ( p ) => [ String( p._id ), p ] ) );
         }
 
@@ -175,10 +172,17 @@ class SaleService extends CalmService {
                 'product': r._id,
                 'name': r.name || ( fromDb && fromDb.name ) || '—',
                 'code': fromDb && fromDb.code,
+                'mrp': fromDb && typeof fromDb.mrp === 'number' ? fromDb.mrp : null,
                 'qty': r.qty,
-                'amount': round2( r.amount )
+                'amount': round2( r.amount ),
+                // What a bottle actually sold for on average over the range.
+                'avgMrp': r.qty ? round2( r.amount / r.qty ) : 0
             };
         } );
+
+        // Always A–Z by product name, case-insensitive. Names filled from the
+        // catalogue above can land anywhere, so sort after the fill.
+        rows.sort( ( a, b ) => a.name.localeCompare( b.name, 'en', { 'sensitivity': 'base' } ) );
 
         // A plain name search over the grouped rows, so the report can be
         // narrowed to one product without another query.

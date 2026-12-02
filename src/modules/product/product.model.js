@@ -123,6 +123,23 @@ class Product {
             }
         }, { 'timestamps': true } );
 
+        // Every product query is scoped to one shop, so each index leads with
+        // it, then follows the sort or filter the screens actually use.
+        // A–Z / Z–A (stock report, entry grids, product list). Built with the
+        // same case-insensitive collation those queries run under, or Mongo
+        // would not use it for the sort.
+        schema.index(
+            { 'shop': 1, 'name': 1 },
+            { 'collation': { 'locale': 'en', 'strength': 2 } }
+        );
+        // Display order, and latest / oldest first.
+        schema.index( { 'shop': 1, 'displayNumber': 1, 'createdAt': 1 } );
+        schema.index( { 'shop': 1, 'createdAt': -1 } );
+        // Category filter (and the reorder window, which works per category).
+        schema.index( { 'shop': 1, 'category': 1, 'displayNumber': 1 } );
+        // Code lookups on import and search.
+        schema.index( { 'shop': 1, 'code': 1 } );
+
         schema.plugin( uniqueValidator, { 'message': '{PATH} already exists' } );
        
         try {

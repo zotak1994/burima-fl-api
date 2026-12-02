@@ -68,7 +68,8 @@ class ProductController extends CalmController {
     async reorder( req, res, next ) {
         try {
             const items = Array.isArray( req.body ) ? req.body : req.body.items;
-            const response = await this.service.reorder( items );
+            const shop = Array.isArray( req.body ) ? undefined : req.body.shop;
+            const response = await this.service.reorder( items, shop );
             res.sendCalmResponse( null, { 'updated': response.data.updated } );
         } catch ( e ) {
             next( e );

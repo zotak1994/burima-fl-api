@@ -175,6 +175,12 @@ class Purchase {
             }
         }, { 'timestamps': true } );
 
+        // The listing reads one outlet's purchases newest first.
+        schema.index( { 'shop': 1, 'date': -1, 'createdAt': -1 } );
+        // Every report and the stock engine read one shop's confirmed
+        // purchases over a date range.
+        schema.index( { 'shop': 1, 'status': 1, 'date': 1 } );
+
         schema.plugin( uniqueValidator, { 'message': '{PATH} already exists' } );
        
         try {

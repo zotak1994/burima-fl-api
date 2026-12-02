@@ -133,7 +133,10 @@ class Sale {
         }, { 'timestamps': true } );
 
         // The listing reads one outlet's sales newest first.
-        schema.index( { 'shop': 1, 'date': -1 } );
+        schema.index( { 'shop': 1, 'date': -1, 'createdAt': -1 } );
+        // Every report and the stock engine read one shop's confirmed sales
+        // over a date range.
+        schema.index( { 'shop': 1, 'status': 1, 'date': 1 } );
         try {
             mongoose.model( 'sale', schema );
         } catch ( e ) {
