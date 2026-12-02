@@ -266,7 +266,9 @@ class StockService extends CalmService {
             'rows': rows,
             'totalCount': totalCount,
             'hasNext': skip + products.length < totalCount,
-            'totals': await this.totals( query )
+            // The totals cover the whole result, so only the first page needs
+            // them; the screen keeps the first page's for every later one.
+            'totals': skip === 0 ? await this.totals( query ) : undefined
         };
     }
 
