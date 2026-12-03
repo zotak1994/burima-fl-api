@@ -152,7 +152,7 @@ class ProductService extends CalmService {
         // `sort` is pulled out here for the same reason as in CalmService:
         // a leftover key becomes an exact-match filter on a missing field.
         // eslint-disable-next-line prefer-const
-        let { skip, limit, sortBy, sort, search, ...restQuery } = query;
+        let { skip, limit, sortBy, sort, search, lowStock, ...restQuery } = query;
         skip = skip ? Number( skip ) : 0;
         limit = limit ? Number( limit ) : 100;
 
@@ -178,6 +178,17 @@ class ProductService extends CalmService {
                 match[ key ] = val;
             }
         } );
+
+        // ?lowStock=true — stock at or below the product's own alert qty, the
+        // same rule the listing's red stock badge uses.
+        if ( lowStock === true || lowStock === 'true' ) {
+            match.$expr = {
+                '$lte': [
+                    { '$ifNull': [ '$inventory', 0 ] },
+                    { '$ifNull': [ '$stockAlertQty', 0 ] }
+                ]
+            };
+        }
 
         if ( search && Array.isArray( searchFields ) && searchFields.length ) {
             const term = String( search ).trim();
