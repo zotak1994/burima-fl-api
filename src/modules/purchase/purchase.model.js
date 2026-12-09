@@ -43,7 +43,8 @@ const itemSchema = new Schema( {
     'rate': {
         // Per bottle, for THIS invoice, to paise. Derived by the service from
         // amount ÷ qty; a rate sent by a client is only a fallback for a line
-        // that carries no amount. Never written back to the product.
+        // that carries no amount. Confirming the latest bill for a product
+        // makes it the product's purchasePrice (see applyLatestRates).
         'type': Number,
         'required': true,
         'min': 0,

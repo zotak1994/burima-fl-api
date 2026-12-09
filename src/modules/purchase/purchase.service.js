@@ -308,16 +308,89 @@ class PurchaseService extends CalmService {
                     ...stockEngine.footprint( null, claimed )
                 }, session );
 
+                const ratesUpdated = await this.applyLatestRates(
+                    claimed, session
+                );
+
                 out = {
                     'data': this.parseObj( claimed ),
                     'stocked': onHand.size,
-                    'totalQty': claimed.totalQty
+                    'totalQty': claimed.totalQty,
+                    ratesUpdated
                 };
             } );
             return out;
         } finally {
             await session.endSession();
         }
+    }
+
+    /**
+     * Carry a just-confirmed purchase's rates onto its products as their
+     * purchase price — but only where this bill is the latest one for the
+     * product. A product that a confirmed purchase dated AFTER this one also
+     * buys keeps the price that later bill set, so confirming an old invoice
+     * late never rolls a price back. Same date counts as latest: the bill
+     * confirmed last wins.
+     *
+     * A product on more than one line takes the bill's average for it
+     * (amount ÷ bottles), the same way a single line's rate is derived.
+     *
+     * One way only: unconfirming leaves the price as it is.
+     * @param { Object } purchase - the confirmed purchase
+     * @param { Object } session - the confirm transaction's session
+     * @returns { Promise<number> } how many products had their price set
+     */
+    async applyLatestRates( purchase, session ) {
+        const byProduct = new Map();
+        purchase.items.forEach( ( line ) => {
+            const id = String( line.product );
+            const acc = byProduct.get( id ) || { 'qty': 0, 'amount': 0 };
+            acc.qty += line.qty || 0;
+            acc.amount += line.amount || 0;
+            byProduct.set( id, acc );
+        } );
+        if ( !byProduct.size ) {
+            return 0;
+        }
+
+        const ids = [ ...byProduct.keys() ].map(
+            ( id ) => new mongoose.Types.ObjectId( id )
+        );
+        // Products some later confirmed bill also buys — that bill's rate
+        // stands.
+        const newer = await this.model.find( {
+            'shop': purchase.shop,
+            'status': 'confirmed',
+            '_id': { '$ne': purchase._id },
+            'date': { '$gt': purchase.date },
+            'items.product': { '$in': ids }
+        } ).select( 'items.product' ).session( session ).lean();
+        const superseded = new Set();
+        newer.forEach( ( p ) => p.items.forEach(
+            ( line ) => superseded.add( String( line.product ) )
+        ) );
+
+        const ops = [];
+        byProduct.forEach( ( { qty, amount }, id ) => {
+            if ( superseded.has( id ) || qty <= 0 ) {
+                return;
+            }
+            ops.push( {
+                'updateOne': {
+                    'filter': { '_id': id, 'shop': purchase.shop },
+                    'update': {
+                        '$set': { 'purchasePrice': money( amount / qty ) }
+                    }
+                }
+            } );
+        } );
+        if ( !ops.length ) {
+            return 0;
+        }
+        const Product = mongoose.model( 'product' );
+        const res = await Product.bulkWrite( ops, { session } );
+        return res.modifiedCount;
     }
 
     /**
