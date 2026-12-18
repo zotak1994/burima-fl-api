@@ -143,6 +143,9 @@ const requireAnyPermission = ( permissions ) => ( req, res, next ) => {
  * shop. `createdBy` is stamped from the token by CalmController.insert and is
  * not updatable, so it is a safe thing to filter on.
  *
+ * `ops.ownedWrites` is the looser form: a non-admin reads every document in
+ * its outlets, colleagues' included, but may only change the ones it created.
+ *
  * @param { Object } [ops]
  * @param { string } [ops.model] mongoose model name holding a `shop` field,
  *   needed only for the `:id` case (e.g. 'purchase', 'sale').
@@ -150,6 +153,8 @@ const requireAnyPermission = ( permissions ) => ( req, res, next ) => {
  *   of narrowing it. For reports, which are built one outlet at a time.
  * @param { boolean } [ops.ownedOnly] also limit a non-admin to the documents
  *   it created. Needs `ops.model` to cover the `:id` case.
+ * @param { boolean } [ops.ownedWrites] a non-admin may read any document in
+ *   its outlets but only CHANGE one it created. Needs `ops.model`.
  * @param { boolean } [ops.draftOnly] a non-admin may only CHANGE the document
  *   while it is still a draft. Confirming is what makes an entry final for
  *   staff: afterwards they can read it but not alter it. Reads are untouched,
@@ -202,15 +207,25 @@ const scopeToShops = ( ops = {} ) => async ( req, res, next ) => {
                 // another outlet is not this account's business.
                 throw new CalmError( 'NOT_FOUND_ERROR' );
             }
-            if ( ops.ownedOnly && String( doc.createdBy ) !== String( req.user._id ) ) {
+            const mine = String( doc.createdBy ) === String( req.user._id );
+            const mutating = ![ 'GET', 'HEAD', 'OPTIONS' ].includes( req.method );
+            if ( ops.ownedOnly && !mine ) {
                 // Same reasoning: someone else's entry reads as absent, not
                 // as forbidden.
                 throw new CalmError( 'NOT_FOUND_ERROR' );
             }
+            // Colleagues' entries are open to read here, so refusing to
+            // change one is a plain "not yours", not a pretended 404.
+            if ( ops.ownedWrites && mutating && !mine ) {
+                throw new CalmError(
+                    'PERMISSION_DENIED_ERROR',
+                    'This entry was made by someone else. Only they or an '
+                    + 'administrator can change it.'
+                );
+            }
             // Confirming is the point of no return for staff. Reads still go
             // through, so a confirmed entry remains viewable — it is only
             // changing one that is refused.
-            const mutating = ![ 'GET', 'HEAD', 'OPTIONS' ].includes( req.method );
             if ( ops.draftOnly && mutating && doc.status === 'confirmed' ) {
                 throw new CalmError(
                     'VALIDATION_ERROR',
@@ -241,6 +256,7 @@ const scopeToShops = ( ops = {} ) => async ( req, res, next ) => {
 
             // A list of documents: only this account's own. Forced rather than
             // merged, so passing ?createdBy=<someone else> cannot widen it.
+            // (`ownedWrites` lists everyone's, so a ?createdBy= stays a filter.)
             if ( ops.ownedOnly ) {
                 req.query.createdBy = String( req.user._id );
             }

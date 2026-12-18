@@ -22,16 +22,16 @@ router.use( requirePermission( 'purchases' ) );
  * req.params.id to read the document's own outlet, and a router-level
  * middleware does not see a route's params.
  *
- * `ownedOnly` narrows a non-admin to the purchases it entered itself, so
- * colleagues working the same shop do not see — or confirm, or delete — each
- * other's paperwork. An admin still sees the whole outlet.
+ * `ownedWrites` lets everyone working a shop see all of its purchases,
+ * colleagues' included, while a non-admin may only edit, confirm or delete
+ * the ones it entered itself. An admin can change any of them.
  *
  * `draftOnly` makes confirming final for staff: they enter a purchase as a
  * draft, correct or delete it freely while it is one, and confirm when it is
  * right — after which they can still read it but not change it.
  */
 const scope = scopeToShops( {
-    'model': 'purchase', 'ownedOnly': true, 'draftOnly': true
+    'model': 'purchase', 'ownedWrites': true, 'draftOnly': true
 } );
 
 router.get( '/', scope, PurchaseController.getAll );

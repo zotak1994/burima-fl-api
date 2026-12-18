@@ -28,15 +28,16 @@ const sales = requirePermission( 'sales' );
 const salesOrReports = requireAnyPermission( [ 'sales', 'reports' ] );
 
 /**
- * `ownedOnly` narrows a non-admin to the sales it entered itself, so
- * colleagues working the same shop do not see each other's entries.
+ * `ownedWrites` lets everyone working a shop see all of its sales,
+ * colleagues' included, while a non-admin may only edit, confirm or delete
+ * the ones it entered itself. An admin can change any of them.
  *
  * `draftOnly` makes confirming final for staff: they enter a sale as a draft,
  * correct or delete it freely while it is one, and confirm when it is right —
  * after which they can still read it but not change it.
  */
 const scope = scopeToShops( {
-    'model': 'sale', 'ownedOnly': true, 'draftOnly': true
+    'model': 'sale', 'ownedWrites': true, 'draftOnly': true
 } );
 
 /**
